@@ -2,6 +2,9 @@
 
 CASMEC is a Java 17 Swing hospital-management record system backed by MySQL 8. The desktop client is written in Java; the database is defined in `database/schema.sql`.
 
+Download the complete package, including the database schema, from the
+[CASMEC v1.0.0 release](https://github.com/jrmtadeo/casmec/releases/tag/v1.0.0).
+
 ## Database setup
 
 1. Install MySQL Server 8. Run the schema as a MySQL administrator from this folder:
