@@ -1,0 +1,49 @@
+# CASMEC
+
+CASMEC is a Java 17 Swing hospital-management record system backed by MySQL 8. The desktop client is written in Java; the database is defined in `database/schema.sql`.
+
+## Database setup
+
+1. Install MySQL Server 8. Run the schema as a MySQL administrator from this folder:
+
+   ```cmd
+   mysql -u root -p < database\schema.sql
+   ```
+
+2. Create a dedicated application login in MySQL with only the permissions the app uses:
+
+   ```sql
+   CREATE USER 'casmec_app'@'localhost' IDENTIFIED BY 'replace-with-a-strong-password';
+   GRANT SELECT, INSERT, UPDATE ON casmec.* TO 'casmec_app'@'localhost';
+   ```
+
+3. Copy `casmec.properties.example` to `casmec.properties` and set `db.username` and `db.password` to that application's credentials. The example disables TLS and enables public-key retrieval for a local development server only; use TLS for any remote database.
+4. Start the application. On an empty database, choose **First-time setup** to create the first Admin / Front Desk account. This is the only account bootstrap route; patients cannot self-register.
+5. Sign in as Admin / Front Desk, create doctor accounts (including a doctor with a general-practice specialization), then register patients and issue their initial passwords.
+
+The application accepts equivalent connection overrides through `CASMEC_DB_URL`, `CASMEC_DB_USER`, and `CASMEC_DB_PASSWORD`.
+
+## Build and run
+
+Requires a JDK 17 and Maven:
+
+```powershell
+mvn clean package
+java -jar target\casmec-1.0.0.jar
+```
+
+For the current built version, you can also double-click `run-casmec.bat` from the `casmec` folder. It starts the desktop app and the local portfolio API.
+
+The desktop application opens the CASMEC login screen and also starts the local portfolio API on `http://127.0.0.1:8787/api/casmec`. Set `CASMEC_API_PORT` to change the API port.
+
+For a clean manual test, use phpMyAdmin or MySQL to run `database\schema.sql`, then start the desktop app and choose **First-time setup**. The database starts with no users or records; create the first Admin / Front Desk account yourself, then add doctors and patients from the application.
+
+## Roles
+
+- **Admin / Front Desk:** create doctor accounts, register patients, issue initial passwords, review appointment requests, assign doctors, and update appointment status.
+- **Doctor:** view appointments assigned to them, record a visit's diagnosis, findings, and notes, and optionally schedule a follow-up.
+- **Patient:** sign in with credentials issued by the front desk, view only their own records and appointments, and request an appointment with a doctor who previously treated them or request a general doctor for front-desk assignment.
+
+The first sign-in for a front-desk-issued patient or doctor account requires a password change. Passwords are stored as salted PBKDF2-HMAC-SHA256 hashes; SQL access uses prepared statements and role checks in the service layer.
+
+This is a local academic starter application, not a certified clinical system. Do not enter real patient information until the deployment has been reviewed for the clinic's privacy, security, and operational requirements.
