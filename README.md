@@ -26,6 +26,27 @@ Download the complete package, including the database schema, from the
 
 The application accepts equivalent connection overrides through `CASMEC_DB_URL`, `CASMEC_DB_USER`, and `CASMEC_DB_PASSWORD`.
 
+## Public portfolio demo
+
+The portfolio demo uses a **separate, disposable TiDB database** populated only
+with fictional records. Never point the public API at a clinic or production
+database. The `database/demo-seed.sql` file creates a demo account for each
+role, with PBKDF2 password hashes stored in the `users` table. The `role` column
+already identifies the account type. The portfolio login displays the public
+demo credentials; do not reuse these credentials elsewhere.
+
+Apply `database/schema.sql` and then `database/demo-seed.sql` to a new demo
+database. Create a database user with `SELECT` permission only on `casmec.*`
+and set `CASMEC_DB_URL`, `CASMEC_DB_USER`, and `CASMEC_DB_PASSWORD` as Render
+environment variables. Use TiDB's TLS-enabled connection URL. The hosted API
+has read-only routes and should use this read-only database account.
+
+The Render Blueprint in `render.yaml` deploys the API-only container. Its
+`CASMEC_CORS_ORIGINS` value must include the portfolio's origin, and the
+portfolio build must set `VITE_CASMEC_API_URL` to the Render service's
+`https://<service>.onrender.com/api/casmec` URL. The local API still defaults
+to `http://127.0.0.1:8787`.
+
 ## Build and run
 
 Requires a JDK 17 and Maven:

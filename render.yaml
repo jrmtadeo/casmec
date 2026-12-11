@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: casmec-demo-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/casmec/status
+    envVars:
+      - key: CASMEC_API_HOST
+        value: 0.0.0.0
+      - key: CASMEC_CORS_ORIGINS
+        value: https://jrmtadeo.github.io,http://localhost:5173,http://127.0.0.1:5173
+      - key: CASMEC_DB_URL
+        sync: false
+      - key: CASMEC_DB_USER
+        sync: false
+      - key: CASMEC_DB_PASSWORD
+        sync: false

@@ -20,14 +20,17 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 
 public final class CasmecApiServer {
     private static final Logger LOGGER = Logger.getLogger(CasmecApiServer.class.getName());
@@ -35,18 +38,28 @@ public final class CasmecApiServer {
     private static final long SESSION_SECONDS = 8 * 60 * 60;
 
     private final CasmecService service;
+    private final String host;
     private final int port;
+    private final Set<String> allowedOrigins;
     private final SecureRandom random = new SecureRandom();
     private final Map<String, AuthSession> sessions = new ConcurrentHashMap<>();
     private HttpServer server;
 
-    public CasmecApiServer(CasmecService service, int port) {
+    public CasmecApiServer(CasmecService service, String host, int port) {
         this.service = service;
+        this.host = host;
         this.port = port;
+        String configuredOrigins = System.getenv().getOrDefault(
+                "CASMEC_CORS_ORIGINS",
+                "http://localhost:5173,http://127.0.0.1:5173");
+        allowedOrigins = Arrays.stream(configuredOrigins.split(","))
+                .map(String::trim)
+                .filter(origin -> !origin.isEmpty())
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     public void start() throws IOException {
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        server = HttpServer.create(new InetSocketAddress(host, port), 0);
         server.createContext("/api/casmec", this::handle);
         server.setExecutor(Executors.newCachedThreadPool(runnable -> {
             Thread thread = new Thread(runnable, "casmec-api");
@@ -54,7 +67,7 @@ public final class CasmecApiServer {
             return thread;
         }));
         server.start();
-        LOGGER.info("CASMEC API listening at http://127.0.0.1:" + port + "/api/casmec");
+        LOGGER.info("CASMEC API listening on " + host + ":" + port + "/api/casmec");
     }
 
     public void stop() {
@@ -315,14 +328,15 @@ public final class CasmecApiServer {
         return "{\"error\":" + jsonString(message) + "}";
     }
 
-    private static void addCorsHeaders(HttpExchange exchange) {
+    private void addCorsHeaders(HttpExchange exchange) {
         String origin = exchange.getRequestHeaders().getFirst("Origin");
-        if ("http://localhost:5173".equals(origin) || "http://127.0.0.1:5173".equals(origin)) {
+        if (origin != null && allowedOrigins.contains(origin)) {
             exchange.getResponseHeaders().set("Access-Control-Allow-Origin", origin);
         }
         exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Authorization, Content-Type");
         exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.getResponseHeaders().set("Vary", "Origin");
     }
 
     private static void sendJson(HttpExchange exchange, int status, String json) throws IOException {

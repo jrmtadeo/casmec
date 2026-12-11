@@ -20,8 +20,13 @@ public final class CasmecApp {
 
     public static void main(String[] args) throws Exception {
         CasmecService service = new CasmecService();
-        int apiPort = Integer.parseInt(System.getenv().getOrDefault("CASMEC_API_PORT", "8787"));
-        CasmecApiServer apiServer = new CasmecApiServer(service, apiPort);
+        String configuredPort = System.getenv("CASMEC_API_PORT");
+        if (configuredPort == null || configuredPort.isBlank()) {
+            configuredPort = System.getenv().getOrDefault("PORT", "8787");
+        }
+        String apiHost = System.getenv().getOrDefault("CASMEC_API_HOST", "127.0.0.1");
+        int apiPort = Integer.parseInt(configuredPort);
+        CasmecApiServer apiServer = new CasmecApiServer(service, apiHost, apiPort);
         apiServer.start();
         Runtime.getRuntime().addShutdownHook(new Thread(apiServer::stop, "casmec-api-shutdown"));
 
