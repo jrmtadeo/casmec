@@ -44,15 +44,18 @@ GRANT SELECT ON casmec.* TO 'casmec_readonly'@'%';
 ```
 
 Set `CASMEC_DB_URL`, `CASMEC_DB_USER`, and `CASMEC_DB_PASSWORD` as Render
-environment variables; never commit these values. Use TiDB's TLS-enabled
-connection URL. The hosted API has read-only routes and should use this
-read-only database account.
+environment variables; never commit these values. Prefer a JDBC URL such as
+`jdbc:mysql://<tidb-host>:4000/casmec?sslMode=VERIFY_IDENTITY`, with the user
+and password configured separately. TiDB's `mysql://` connection URI is also
+accepted; credentials embedded in it are used only when the separate user or
+password setting is absent. The hosted API has read-only routes and should use
+this read-only database account.
 
 The Render Blueprint in `render.yaml` deploys the API-only container. Its
 `CASMEC_CORS_ORIGINS` value must include the portfolio's origin, and the
-portfolio build must set `VITE_CASMEC_API_URL` to the Render service's
-`https://<service>.onrender.com/api/casmec` URL. The local API still defaults
-to `http://127.0.0.1:8787`.
+portfolio uses `https://casmec-demo-api.onrender.com/api/casmec` by default in
+production. Set `VITE_CASMEC_API_URL` to override it. The local API still
+defaults to `http://127.0.0.1:8787`.
 
 ## Build and run
 

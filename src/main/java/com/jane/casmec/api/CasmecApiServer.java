@@ -109,7 +109,8 @@ public final class CasmecApiServer {
         } catch (SecurityException exception) {
             sendJson(exchange, 403, jsonError(exception.getMessage()));
         } catch (SQLException exception) {
-            LOGGER.log(Level.SEVERE, "CASMEC API database operation failed.", exception);
+            LOGGER.log(Level.SEVERE, "CASMEC API database operation failed (SQLState {0}, error code {1}).",
+                    new Object[] {exception.getSQLState(), exception.getErrorCode()});
             sendJson(exchange, 503, "{\"error\":\"The CASMEC database is unavailable.\"}");
         } catch (Exception exception) {
             LOGGER.log(Level.SEVERE, "CASMEC API request failed.", exception);
