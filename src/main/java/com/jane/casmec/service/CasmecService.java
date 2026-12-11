@@ -451,7 +451,7 @@ public final class CasmecService {
                 FROM medical_records r
                 JOIN doctors d ON d.doctor_id = r.doctor_id
                 JOIN users du ON du.user_id = d.user_id
-                WHERE """ + recordFilter + """
+                WHERE """ + recordFilter + "\n" + """
                 UNION ALL
                 SELECT CONCAT('appointment:', a.appointment_id) AS record_id,
                        a.visit_date, du.display_name AS doctor_name, d.specialization,
@@ -460,7 +460,7 @@ public final class CasmecService {
                 FROM appointments a
                 JOIN doctors d ON d.doctor_id = a.doctor_id
                 JOIN users du ON du.user_id = d.user_id
-                WHERE """ + appointmentFilter + """
+                WHERE """ + appointmentFilter + "\n" + """
                   AND a.visit_date IS NOT NULL
                   AND NOT EXISTS (
                       SELECT 1 FROM medical_records r
