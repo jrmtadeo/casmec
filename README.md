@@ -36,11 +36,18 @@ already identifies the account type. The portfolio login displays the public
 demo credentials; do not reuse these credentials elsewhere.
 
 Apply `database/schema.sql` and then `database/demo-seed.sql` to a new demo
-database. Create a database user with `SELECT` permission only on `casmec.*`:
+database. For the existing TiDB demo, run `database/web-workflows-migration.sql`
+once before deploying the web workflow update. Use a dedicated API database
+user with only the permissions required for the portfolio demo:
 
 ```sql
-CREATE USER 'casmec_readonly'@'%' IDENTIFIED BY 'use-a-unique-secret';
-GRANT SELECT ON casmec.* TO 'casmec_readonly'@'%';
+CREATE USER 'casmec_web'@'%' IDENTIFIED BY 'use-a-unique-secret';
+GRANT SELECT, INSERT, UPDATE ON casmec.users TO 'casmec_web'@'%';
+GRANT SELECT, INSERT ON casmec.patients TO 'casmec_web'@'%';
+GRANT SELECT, INSERT ON casmec.doctors TO 'casmec_web'@'%';
+GRANT SELECT, INSERT, UPDATE ON casmec.appointments TO 'casmec_web'@'%';
+GRANT SELECT ON casmec.medical_records TO 'casmec_web'@'%';
+GRANT SELECT ON casmec.follow_up_schedules TO 'casmec_web'@'%';
 ```
 
 Set `CASMEC_DB_URL`, `CASMEC_DB_USER`, and `CASMEC_DB_PASSWORD` as Render
@@ -48,8 +55,11 @@ environment variables; never commit these values. Prefer a JDBC URL such as
 `jdbc:mysql://<tidb-host>:4000/casmec?sslMode=VERIFY_IDENTITY`, with the user
 and password configured separately. TiDB's `mysql://` connection URI is also
 accepted; credentials embedded in it are used only when the separate user or
-password setting is absent. The hosted API has read-only routes and should use
-this read-only database account.
+password setting is absent. The hosted API should use this restricted demo
+database account. Its write routes are limited to front-desk patient/doctor
+setup and doctors recording a visit on an assigned appointment. Web visit
+details update the existing appointment row; they do not insert a second
+medical-record row.
 
 The Render Blueprint in `render.yaml` deploys the API-only container. Its
 `CASMEC_CORS_ORIGINS` value must include the portfolio's origin, and the

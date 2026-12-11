@@ -65,6 +65,11 @@ CREATE TABLE IF NOT EXISTS appointments (
   created_by_user_id BIGINT UNSIGNED NOT NULL,
   checked_by_user_id BIGINT UNSIGNED NULL,
   frontdesk_note VARCHAR(600) NULL,
+  visit_date DATE NULL,
+  diagnosis VARCHAR(1000) NULL,
+  findings TEXT NULL,
+  visit_notes TEXT NULL,
+  recorded_by_user_id BIGINT UNSIGNED NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (appointment_id),
@@ -78,6 +83,8 @@ CREATE TABLE IF NOT EXISTS appointments (
   CONSTRAINT fk_appointments_created_by FOREIGN KEY (created_by_user_id)
     REFERENCES users (user_id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_appointments_checked_by FOREIGN KEY (checked_by_user_id)
+    REFERENCES users (user_id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT fk_appointments_recorded_by FOREIGN KEY (recorded_by_user_id)
     REFERENCES users (user_id) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB;
 

@@ -5,6 +5,7 @@ import com.jane.casmec.model.SessionUser;
 import com.jane.casmec.service.CasmecService;
 import com.jane.casmec.service.CasmecService.AdminSummary;
 import com.jane.casmec.service.CasmecService.AppointmentRow;
+import com.jane.casmec.service.CasmecService.DoctorPatientRow;
 import com.jane.casmec.service.CasmecService.DoctorOption;
 import com.jane.casmec.service.CasmecService.MedicalRecordRow;
 import com.jane.casmec.service.CasmecService.PatientRow;
@@ -99,6 +100,22 @@ public final class CasmecApiServer {
                 logout(exchange);
                 return;
             }
+            if ("POST".equals(method) && "/api/casmec/patients".equals(path)) {
+                registerPatient(exchange);
+                return;
+            }
+            if ("POST".equals(method) && "/api/casmec/doctors".equals(path)) {
+                createDoctor(exchange);
+                return;
+            }
+            if ("POST".equals(method) && "/api/casmec/visits".equals(path)) {
+                recordVisit(exchange);
+                return;
+            }
+            if ("POST".equals(method) && "/api/casmec/change-password".equals(path)) {
+                changePassword(exchange);
+                return;
+            }
             if ("GET".equals(method) && "/api/casmec/dashboard".equals(path)) {
                 dashboard(exchange);
                 return;
@@ -134,9 +151,6 @@ public final class CasmecApiServer {
         }
 
         SessionUser user = service.authenticate(username, password.toCharArray());
-        if (user.mustChangePassword()) {
-            throw new SecurityException("Change your temporary password in the desktop CASMEC app before using the web portal.");
-        }
 
         byte[] tokenBytes = new byte[32];
         random.nextBytes(tokenBytes);
@@ -147,6 +161,13 @@ public final class CasmecApiServer {
                 {"token":"%s","user":%s}
                 """.formatted(token, userJson(user)).trim();
         sendJson(exchange, 200, json);
+    }
+
+    private void changePassword(HttpExchange exchange) throws IOException, SQLException {
+        SessionUser actor = authenticatedUser(exchange);
+        Map<String, String> body = parseObject(readBody(exchange));
+        service.changePassword(actor, requiredValue(body, "newPassword").toCharArray());
+        sendJson(exchange, 200, "{\"status\":\"password-changed\"}");
     }
 
     private void logout(HttpExchange exchange) throws IOException {
@@ -174,12 +195,60 @@ public final class CasmecApiServer {
             json.append(",\"doctors\":").append(doctorsJson(service.listDoctors(user)));
         } else if (user.role() == Role.DOCTOR) {
             json.append(",\"appointments\":").append(appointmentsJson(service.listAppointmentsForDoctor(user)));
+            json.append(",\"patients\":").append(doctorPatientsJson(service.listPatientsForDoctor(user)));
+            json.append(",\"records\":").append(recordsJson(service.listMedicalRecordsForDoctor(user)));
         } else {
             json.append(",\"appointments\":").append(appointmentsJson(service.listAppointmentsForPatient(user)));
             json.append(",\"records\":").append(recordsJson(service.listMedicalRecordsForPatient(user)));
         }
         json.append('}');
         sendJson(exchange, 200, json.toString());
+    }
+
+    private void registerPatient(HttpExchange exchange) throws IOException, SQLException {
+        SessionUser actor = authenticatedUser(exchange);
+        Map<String, String> body = parseObject(readBody(exchange));
+        String dateOfBirthValue = body.get("dateOfBirth");
+        LocalDate dateOfBirth = dateOfBirthValue == null || dateOfBirthValue.isBlank()
+                ? null : LocalDate.parse(dateOfBirthValue);
+        long doctorId = Long.parseLong(requiredValue(body, "doctorId"));
+        LocalDateTime scheduledAt = LocalDateTime.parse(requiredValue(body, "scheduledAt"));
+        service.registerPatientWithAppointment(
+                actor,
+                requiredValue(body, "fullName"),
+                requiredValue(body, "username"),
+                requiredValue(body, "password").toCharArray(),
+                dateOfBirth,
+                body.get("phone"),
+                doctorId,
+                scheduledAt,
+                requiredValue(body, "reason"));
+        sendJson(exchange, 201, "{\"status\":\"patient-and-appointment-created\"}");
+    }
+
+    private void createDoctor(HttpExchange exchange) throws IOException, SQLException {
+        SessionUser actor = authenticatedUser(exchange);
+        Map<String, String> body = parseObject(readBody(exchange));
+        service.createDoctor(
+                actor,
+                requiredValue(body, "fullName"),
+                requiredValue(body, "username"),
+                requiredValue(body, "password").toCharArray(),
+                requiredValue(body, "specialization"));
+        sendJson(exchange, 201, "{\"status\":\"doctor-created\"}");
+    }
+
+    private void recordVisit(HttpExchange exchange) throws IOException, SQLException {
+        SessionUser actor = authenticatedUser(exchange);
+        Map<String, String> body = parseObject(readBody(exchange));
+        long appointmentId = Long.parseLong(requiredValue(body, "appointmentId"));
+        service.recordWebVisit(
+                actor,
+                appointmentId,
+                requiredValue(body, "diagnosis"),
+                requiredValue(body, "findings"),
+                body.get("notes"));
+        sendJson(exchange, 200, "{\"status\":\"visit-recorded\"}");
     }
 
     private SessionUser authenticatedUser(HttpExchange exchange) throws IOException {
@@ -206,12 +275,13 @@ public final class CasmecApiServer {
 
     private static String userJson(SessionUser user) {
         return """
-                {"id":%d,"username":%s,"displayName":%s,"role":%s}
+                {"id":%d,"username":%s,"displayName":%s,"role":%s,"mustChangePassword":%b}
                 """.formatted(
                 user.userId(),
                 jsonString(user.username()),
                 jsonString(user.displayName()),
-                jsonString(user.role().name())).trim();
+                jsonString(user.role().name()),
+                user.mustChangePassword()).trim();
     }
 
     private static String appointmentsJson(List<AppointmentRow> appointments) {
@@ -269,6 +339,25 @@ public final class CasmecApiServer {
         return json.append(']').toString();
     }
 
+    private static String doctorPatientsJson(List<DoctorPatientRow> patients) {
+        StringBuilder json = new StringBuilder("[");
+        for (int index = 0; index < patients.size(); index++) {
+            if (index > 0) {
+                json.append(',');
+            }
+            DoctorPatientRow patient = patients.get(index);
+            json.append("{")
+                    .append("\"id\":").append(patient.patientId()).append(',')
+                    .append("\"fullName\":").append(jsonString(patient.fullName())).append(',')
+                    .append("\"dateOfBirth\":").append(jsonString(format(patient.dateOfBirth()))).append(',')
+                    .append("\"phone\":").append(jsonString(patient.phone())).append(',')
+                    .append("\"appointmentCount\":").append(patient.appointmentCount()).append(',')
+                    .append("\"lastAppointment\":").append(jsonString(format(patient.lastAppointment())))
+                    .append('}');
+        }
+        return json.append(']').toString();
+    }
+
     private static String recordsJson(List<MedicalRecordRow> records) {
         StringBuilder json = new StringBuilder("[");
         for (int index = 0; index < records.size(); index++) {
@@ -277,7 +366,7 @@ public final class CasmecApiServer {
             }
             MedicalRecordRow record = records.get(index);
             json.append("{")
-                    .append("\"id\":").append(record.recordId()).append(',')
+                    .append("\"id\":").append(jsonString(record.recordId())).append(',')
                     .append("\"visitDate\":").append(jsonString(format(record.visitDate()))).append(',')
                     .append("\"doctorName\":").append(jsonString(record.doctorName())).append(',')
                     .append("\"specialization\":").append(jsonString(record.specialization())).append(',')
@@ -296,6 +385,14 @@ public final class CasmecApiServer {
 
     private static String format(LocalDate value) {
         return value == null ? "" : value.toString();
+    }
+
+    private static String requiredValue(Map<String, String> values, String key) {
+        String value = values.get(key);
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("The " + key + " field is required.");
+        }
+        return value;
     }
 
     private static String jsonString(String value) {

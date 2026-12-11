@@ -31,6 +31,16 @@ public final class CasmecService {
     public record PatientRow(long patientId, String fullName, String username, LocalDate dateOfBirth, String phone) {
     }
 
+    public record DoctorPatientRow(
+            long patientId,
+            String fullName,
+            LocalDate dateOfBirth,
+            String phone,
+            long appointmentCount,
+            LocalDateTime lastAppointment
+    ) {
+    }
+
     public record AppointmentRow(
             long appointmentId,
             long patientId,
@@ -46,7 +56,7 @@ public final class CasmecService {
     }
 
     public record MedicalRecordRow(
-            long recordId,
+            String recordId,
             LocalDate visitDate,
             String doctorName,
             String specialization,
@@ -156,9 +166,8 @@ public final class CasmecService {
         requireRole(actor, Role.ADMIN_FRONTDESK);
         validateIdentity(fullName, username);
         validatePassword(temporaryPassword);
-        if (dateOfBirth != null && dateOfBirth.isAfter(LocalDate.now())) {
-            throw new IllegalArgumentException("Date of birth cannot be in the future.");
-        }
+        validatePatientDateOfBirth(dateOfBirth);
+        validatePhone(phone);
 
         try (Connection connection = Database.connect()) {
             connection.setAutoCommit(false);
@@ -184,6 +193,67 @@ public final class CasmecService {
         }
     }
 
+    public void registerPatientWithAppointment(SessionUser actor, String fullName, String username,
+                                               char[] temporaryPassword, LocalDate dateOfBirth, String phone,
+                                               long doctorId, LocalDateTime scheduledAt, String reason)
+            throws SQLException {
+        requireRole(actor, Role.ADMIN_FRONTDESK);
+        validateIdentity(fullName, username);
+        validatePassword(temporaryPassword);
+        validatePatientDateOfBirth(dateOfBirth);
+        validatePhone(phone);
+        validateAppointmentDetails(scheduledAt, reason);
+        if (doctorId <= 0) {
+            throw new IllegalArgumentException("Choose an active doctor for the first appointment.");
+        }
+
+        try (Connection connection = Database.connect()) {
+            connection.setAutoCommit(false);
+            try {
+                if (!isActiveDoctor(connection, doctorId)) {
+                    throw new IllegalArgumentException("Choose an active doctor.");
+                }
+                long userId = insertUser(connection, username, fullName, temporaryPassword, Role.PATIENT, true);
+                long patientId;
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "INSERT INTO patients (user_id, date_of_birth, phone, created_by_user_id) VALUES (?, ?, ?, ?)",
+                        Statement.RETURN_GENERATED_KEYS)) {
+                    statement.setLong(1, userId);
+                    if (dateOfBirth == null) {
+                        statement.setNull(2, java.sql.Types.DATE);
+                    } else {
+                        statement.setDate(2, Date.valueOf(dateOfBirth));
+                    }
+                    statement.setString(3, blankToNull(phone));
+                    statement.setLong(4, actor.userId());
+                    statement.executeUpdate();
+                    try (ResultSet keys = statement.getGeneratedKeys()) {
+                        if (!keys.next()) {
+                            throw new SQLException("The patient profile was not created.");
+                        }
+                        patientId = keys.getLong(1);
+                    }
+                }
+                try (PreparedStatement statement = connection.prepareStatement("""
+                        INSERT INTO appointments
+                          (patient_id, doctor_id, request_type, scheduled_at, reason, status, created_by_user_id)
+                        VALUES (?, ?, 'GENERAL_DOCTOR', ?, ?, 'CONFIRMED', ?)
+                        """)) {
+                    statement.setLong(1, patientId);
+                    statement.setLong(2, doctorId);
+                    statement.setTimestamp(3, Timestamp.valueOf(scheduledAt));
+                    statement.setString(4, reason.trim());
+                    statement.setLong(5, actor.userId());
+                    statement.executeUpdate();
+                }
+                connection.commit();
+            } catch (SQLException | RuntimeException exception) {
+                connection.rollback();
+                throw exception;
+            }
+        }
+    }
+
     public void createDoctor(SessionUser actor, String fullName, String username, char[] temporaryPassword,
                              String specialization) throws SQLException {
         requireRole(actor, Role.ADMIN_FRONTDESK);
@@ -191,6 +261,9 @@ public final class CasmecService {
         validatePassword(temporaryPassword);
         if (specialization == null || specialization.isBlank()) {
             throw new IllegalArgumentException("Enter the doctor's specialization.");
+        }
+        if (specialization.trim().length() > 120) {
+            throw new IllegalArgumentException("Specialization must be 120 characters or fewer.");
         }
 
         try (Connection connection = Database.connect()) {
@@ -233,6 +306,40 @@ public final class CasmecService {
                         result.getString("username"),
                         date == null ? null : date.toLocalDate(),
                         result.getString("phone")));
+            }
+        }
+        return patients;
+    }
+
+    public List<DoctorPatientRow> listPatientsForDoctor(SessionUser actor) throws SQLException {
+        requireRole(actor, Role.DOCTOR);
+        String sql = """
+                SELECT p.patient_id, u.display_name, p.date_of_birth, p.phone,
+                       COUNT(DISTINCT a.appointment_id) AS appointment_count,
+                       MAX(a.scheduled_at) AS last_appointment
+                FROM appointments a
+                JOIN patients p ON p.patient_id = a.patient_id AND p.is_active = TRUE
+                JOIN users u ON u.user_id = p.user_id AND u.is_active = TRUE
+                WHERE a.doctor_id = ? AND a.status <> 'CANCELLED'
+                GROUP BY p.patient_id, u.display_name, p.date_of_birth, p.phone
+                ORDER BY u.display_name
+                """;
+        List<DoctorPatientRow> patients = new ArrayList<>();
+        try (Connection connection = Database.connect();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, actor.doctorId());
+            try (ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    Date date = result.getDate("date_of_birth");
+                    Timestamp lastAppointment = result.getTimestamp("last_appointment");
+                    patients.add(new DoctorPatientRow(
+                            result.getLong("patient_id"),
+                            result.getString("display_name"),
+                            date == null ? null : date.toLocalDate(),
+                            result.getString("phone"),
+                            result.getLong("appointment_count"),
+                            lastAppointment == null ? null : lastAppointment.toLocalDateTime()));
+                }
             }
         }
         return patients;
@@ -289,7 +396,7 @@ public final class CasmecService {
                 JOIN users pu ON pu.user_id = p.user_id
                 LEFT JOIN doctors d ON d.doctor_id = a.doctor_id
                 LEFT JOIN users du ON du.user_id = d.user_id
-                WHERE a.doctor_id = ? AND a.status IN ('CONFIRMED', 'CHECKED_IN', 'COMPLETED')
+                WHERE a.doctor_id = ? AND a.status <> 'CANCELLED'
                 ORDER BY a.scheduled_at
                 """, new Object[]{actor.doctorId()});
     }
@@ -309,6 +416,28 @@ public final class CasmecService {
 
     public List<MedicalRecordRow> listMedicalRecordsForPatient(SessionUser actor) throws SQLException {
         requireRole(actor, Role.PATIENT);
+        return queryMedicalRecords("r.patient_id = ?", actor.patientId(), "a.patient_id = ?", actor.patientId());
+    }
+
+    public List<MedicalRecordRow> listMedicalRecordsForDoctor(SessionUser actor) throws SQLException {
+        requireRole(actor, Role.DOCTOR);
+        String assignedPatient = """
+                patient_id IN (
+                    SELECT assigned.patient_id
+                    FROM appointments assigned
+                    WHERE assigned.doctor_id = ? AND assigned.status <> 'CANCELLED'
+                )
+                """;
+        return queryMedicalRecords(
+                "r." + assignedPatient,
+                actor.doctorId(),
+                "a." + assignedPatient,
+                actor.doctorId());
+    }
+
+    private List<MedicalRecordRow> queryMedicalRecords(String recordFilter, long recordFilterId,
+                                                       String appointmentFilter, long appointmentFilterId)
+            throws SQLException {
         String sql = """
                 SELECT r.record_id, r.visit_date, du.display_name AS doctor_name, d.specialization,
                        r.diagnosis, r.findings, r.notes,
@@ -322,17 +451,32 @@ public final class CasmecService {
                 FROM medical_records r
                 JOIN doctors d ON d.doctor_id = r.doctor_id
                 JOIN users du ON du.user_id = d.user_id
-                WHERE r.patient_id = ?
-                ORDER BY r.visit_date DESC, r.record_id DESC
+                WHERE """ + recordFilter + """
+                UNION ALL
+                SELECT CONCAT('appointment:', a.appointment_id) AS record_id,
+                       a.visit_date, du.display_name AS doctor_name, d.specialization,
+                       a.diagnosis, a.findings, COALESCE(a.visit_notes, '') AS notes,
+                       '' AS follow_ups
+                FROM appointments a
+                JOIN doctors d ON d.doctor_id = a.doctor_id
+                JOIN users du ON du.user_id = d.user_id
+                WHERE """ + appointmentFilter + """
+                  AND a.visit_date IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM medical_records r
+                      WHERE r.appointment_id = a.appointment_id
+                  )
+                ORDER BY visit_date DESC, record_id DESC
                 """;
         List<MedicalRecordRow> records = new ArrayList<>();
         try (Connection connection = Database.connect();
              PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setLong(1, actor.patientId());
+            statement.setLong(1, recordFilterId);
+            statement.setLong(2, appointmentFilterId);
             try (ResultSet result = statement.executeQuery()) {
                 while (result.next()) {
                     records.add(new MedicalRecordRow(
-                            result.getLong("record_id"),
+                            result.getString("record_id"),
                             result.getDate("visit_date").toLocalDate(),
                             result.getString("doctor_name"),
                             result.getString("specialization"),
@@ -344,6 +488,35 @@ public final class CasmecService {
             }
         }
         return records;
+    }
+
+    public void recordWebVisit(SessionUser actor, long appointmentId, String diagnosis, String findings,
+                               String notes) throws SQLException {
+        requireRole(actor, Role.DOCTOR);
+        if (diagnosis == null || diagnosis.isBlank() || findings == null || findings.isBlank()) {
+            throw new IllegalArgumentException("Diagnosis and findings are required to save a visit.");
+        }
+
+        String sql = """
+                UPDATE appointments
+                SET status = 'COMPLETED', visit_date = CURRENT_DATE, diagnosis = ?,
+                    findings = ?, visit_notes = ?, recorded_by_user_id = ?
+                WHERE appointment_id = ? AND doctor_id = ?
+                  AND status IN ('CONFIRMED', 'CHECKED_IN') AND recorded_by_user_id IS NULL
+                """;
+        try (Connection connection = Database.connect();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, diagnosis.trim());
+            statement.setString(2, findings.trim());
+            statement.setString(3, notes == null ? "" : notes.trim());
+            statement.setLong(4, actor.userId());
+            statement.setLong(5, appointmentId);
+            statement.setLong(6, actor.doctorId());
+            if (statement.executeUpdate() != 1) {
+                throw new IllegalArgumentException(
+                        "This appointment is not assigned to you, is not ready for a visit, or already has a visit record.");
+            }
+        }
     }
 
     public AdminSummary getAdminSummary(SessionUser actor) throws SQLException {
@@ -629,6 +802,20 @@ public final class CasmecService {
         }
     }
 
+    private static boolean isActiveDoctor(Connection connection, long doctorId) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT COUNT(*) FROM doctors d
+                JOIN users u ON u.user_id = d.user_id
+                WHERE d.doctor_id = ? AND d.is_active = TRUE AND u.is_active = TRUE
+                """)) {
+            statement.setLong(1, doctorId);
+            try (ResultSet result = statement.executeQuery()) {
+                result.next();
+                return result.getLong(1) == 1;
+            }
+        }
+    }
+
     private static void acquireBootstrapLock(Connection connection) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT GET_LOCK('casmec_first_admin', 10)");
              ResultSet result = statement.executeQuery()) {
@@ -692,6 +879,27 @@ public final class CasmecService {
         }
         if (username == null || username.isBlank() || username.trim().length() > 100) {
             throw new IllegalArgumentException("Enter a username of 1–100 characters.");
+        }
+    }
+
+    private static void validatePatientDateOfBirth(LocalDate dateOfBirth) {
+        if (dateOfBirth != null && dateOfBirth.isAfter(LocalDate.now())) {
+            throw new IllegalArgumentException("Date of birth cannot be in the future.");
+        }
+    }
+
+    private static void validatePhone(String phone) {
+        if (phone != null && phone.trim().length() > 40) {
+            throw new IllegalArgumentException("Phone number must be 40 characters or fewer.");
+        }
+    }
+
+    private static void validateAppointmentDetails(LocalDateTime scheduledAt, String reason) {
+        if (scheduledAt == null || !scheduledAt.isAfter(LocalDateTime.now())) {
+            throw new IllegalArgumentException("Choose a future appointment date and time.");
+        }
+        if (reason == null || reason.isBlank() || reason.trim().length() > 600) {
+            throw new IllegalArgumentException("Enter an appointment reason of 1–600 characters.");
         }
     }
 
