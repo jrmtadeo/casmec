@@ -182,24 +182,39 @@ public final class CasmecApiServer {
         SessionUser user = authenticatedUser(exchange);
         StringBuilder json = new StringBuilder();
         json.append("{\"user\":").append(userJson(user));
-
-        if (user.role() == Role.ADMIN_FRONTDESK) {
-            AdminSummary summary = service.getAdminSummary(user);
-            json.append(",\"summary\":{")
-                    .append("\"patientCount\":").append(summary.patientCount()).append(',')
-                    .append("\"doctorCount\":").append(summary.doctorCount()).append(',')
-                    .append("\"requestedCount\":").append(summary.requestedCount()).append(',')
-                    .append("\"todayCount\":").append(summary.todayCount()).append('}');
-            json.append(",\"appointments\":").append(appointmentsJson(service.listAppointmentsForFrontdesk(user)));
-            json.append(",\"patients\":").append(patientsJson(service.listPatients(user)));
-            json.append(",\"doctors\":").append(doctorsJson(service.listDoctors(user)));
-        } else if (user.role() == Role.DOCTOR) {
-            json.append(",\"appointments\":").append(appointmentsJson(service.listAppointmentsForDoctor(user)));
-            json.append(",\"patients\":").append(doctorPatientsJson(service.listPatientsForDoctor(user)));
-            json.append(",\"records\":").append(recordsJson(service.listMedicalRecordsForDoctor(user)));
-        } else {
-            json.append(",\"appointments\":").append(appointmentsJson(service.listAppointmentsForPatient(user)));
-            json.append(",\"records\":").append(recordsJson(service.listMedicalRecordsForPatient(user)));
+        String databaseOperation = "dashboard";
+        try {
+            if (user.role() == Role.ADMIN_FRONTDESK) {
+                databaseOperation = "admin summary";
+                AdminSummary summary = service.getAdminSummary(user);
+                json.append(",\"summary\":{")
+                        .append("\"patientCount\":").append(summary.patientCount()).append(',')
+                        .append("\"doctorCount\":").append(summary.doctorCount()).append(',')
+                        .append("\"requestedCount\":").append(summary.requestedCount()).append(',')
+                        .append("\"todayCount\":").append(summary.todayCount()).append('}');
+                databaseOperation = "front-desk appointments";
+                json.append(",\"appointments\":").append(appointmentsJson(service.listAppointmentsForFrontdesk(user)));
+                databaseOperation = "patient list";
+                json.append(",\"patients\":").append(patientsJson(service.listPatients(user)));
+                databaseOperation = "doctor list";
+                json.append(",\"doctors\":").append(doctorsJson(service.listDoctors(user)));
+            } else if (user.role() == Role.DOCTOR) {
+                databaseOperation = "doctor appointments";
+                json.append(",\"appointments\":").append(appointmentsJson(service.listAppointmentsForDoctor(user)));
+                databaseOperation = "assigned patients";
+                json.append(",\"patients\":").append(doctorPatientsJson(service.listPatientsForDoctor(user)));
+                databaseOperation = "doctor medical records";
+                json.append(",\"records\":").append(recordsJson(service.listMedicalRecordsForDoctor(user)));
+            } else {
+                databaseOperation = "patient appointments";
+                json.append(",\"appointments\":").append(appointmentsJson(service.listAppointmentsForPatient(user)));
+                databaseOperation = "patient medical records";
+                json.append(",\"records\":").append(recordsJson(service.listMedicalRecordsForPatient(user)));
+            }
+        } catch (SQLException exception) {
+            LOGGER.log(Level.SEVERE, "CASMEC dashboard database operation failed during " + databaseOperation
+                    + " (SQLState " + exception.getSQLState() + ", error code " + exception.getErrorCode() + ").");
+            throw exception;
         }
         json.append('}');
         sendJson(exchange, 200, json.toString());
