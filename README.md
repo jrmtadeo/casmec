@@ -36,10 +36,17 @@ already identifies the account type. The portfolio login displays the public
 demo credentials; do not reuse these credentials elsewhere.
 
 Apply `database/schema.sql` and then `database/demo-seed.sql` to a new demo
-database. Create a database user with `SELECT` permission only on `casmec.*`
-and set `CASMEC_DB_URL`, `CASMEC_DB_USER`, and `CASMEC_DB_PASSWORD` as Render
-environment variables. Use TiDB's TLS-enabled connection URL. The hosted API
-has read-only routes and should use this read-only database account.
+database. Create a database user with `SELECT` permission only on `casmec.*`:
+
+```sql
+CREATE USER 'casmec_readonly'@'%' IDENTIFIED BY 'use-a-unique-secret';
+GRANT SELECT ON casmec.* TO 'casmec_readonly'@'%';
+```
+
+Set `CASMEC_DB_URL`, `CASMEC_DB_USER`, and `CASMEC_DB_PASSWORD` as Render
+environment variables; never commit these values. Use TiDB's TLS-enabled
+connection URL. The hosted API has read-only routes and should use this
+read-only database account.
 
 The Render Blueprint in `render.yaml` deploys the API-only container. Its
 `CASMEC_CORS_ORIGINS` value must include the portfolio's origin, and the
