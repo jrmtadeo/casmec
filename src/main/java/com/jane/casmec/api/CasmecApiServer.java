@@ -213,7 +213,9 @@ public final class CasmecApiServer {
             }
         } catch (SQLException exception) {
             LOGGER.log(Level.SEVERE, "CASMEC dashboard database operation failed during " + databaseOperation
-                    + " (SQLState " + exception.getSQLState() + ", error code " + exception.getErrorCode() + ").");
+                    + " (SQLState " + exception.getSQLState() + ", error code " + exception.getErrorCode() + ")."
+                    + ("42000".equals(exception.getSQLState()) && exception.getErrorCode() == 1064
+                            ? " " + exception.getMessage() : ""));
             throw exception;
         }
         json.append('}');
